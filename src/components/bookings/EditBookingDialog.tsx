@@ -180,6 +180,7 @@ export default function EditBookingDialog({
             value={propertyId}
             onChange={setPropertyId}
             disabled={loading}
+            tone="on-light"
           />
 
           {/* Amount */}

@@ -23,6 +23,7 @@ import {
 interface BookingCardProps {
   booking: any;
   propertyName?: string;
+  accent?: string;
 
   onEdit: (booking: any) => void;
   onDelete: (booking: any) => void;
@@ -31,6 +32,7 @@ interface BookingCardProps {
 export default function BookingCard({
   booking,
   propertyName,
+  accent,
   onEdit,
   onDelete,
 }: BookingCardProps) {
@@ -142,10 +144,18 @@ export default function BookingCard({
               Property / Unit
             </p>
 
-            <p className="truncate font-medium">
-              {propertyName ||
-                booking.property?.name ||
-                "Property"}
+            <p className="flex min-w-0 items-center gap-2 font-medium">
+              {accent && (
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: accent }}
+                />
+              )}
+              <span className="truncate">
+                {propertyName ||
+                  booking.property?.name ||
+                  "Property"}
+              </span>
             </p>
 
           </div>

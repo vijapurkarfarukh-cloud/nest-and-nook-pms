@@ -11,6 +11,7 @@ interface PropertySelectorProps {
   includeAll?: boolean;
   label?: string;
   disabled?: boolean;
+  tone?: "on-dark" | "on-light";
 }
 
 export default function PropertySelector({
@@ -19,6 +20,7 @@ export default function PropertySelector({
   includeAll = false,
   label = "Property / Unit",
   disabled = false,
+  tone = "on-dark",
 }: PropertySelectorProps) {
   const [properties, setProperties] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,13 +54,26 @@ export default function PropertySelector({
     setLoading(false);
   }
 
+  const selectedName =
+    value === "all"
+      ? "All units"
+      : properties.find((property) => property.id === value)?.name || "";
+
+  const onLight = tone === "on-light";
+
   return (
     <div className="w-full">
 
       {/* Label */}
 
       {label && (
-        <label className="block text-sm font-semibold mb-2 text-white">
+        <label
+          className={
+            onLight
+              ? "mb-2 block text-sm font-semibold text-[#3C3832]"
+              : "mb-2 block text-sm font-semibold text-white"
+          }
+        >
           {label}
         </label>
       )}
@@ -69,6 +84,7 @@ export default function PropertySelector({
 
         <select
           value={value}
+          title={selectedName}
           onChange={(e) =>
             onChange(e.target.value)
           }
@@ -76,7 +92,38 @@ export default function PropertySelector({
             disabled ||
             loading
           }
-          className="
+          className={
+            onLight
+              ? `
+            appearance-none
+            w-full
+            h-11
+            rounded-xl
+            border
+            border-[#E3E1DC]
+            bg-white
+            px-4
+            pr-10
+            text-sm
+            font-medium
+            text-[#18181B]
+            outline-none
+            transition-all
+            cursor-pointer
+
+            hover:border-[#C6A664]
+
+            focus:border-[#C6A664]
+            focus:ring-2
+            focus:ring-[#C6A664]/20
+
+            disabled:opacity-50
+            disabled:cursor-not-allowed
+
+            [&>option]:bg-white
+            [&>option]:text-[#0F0F10]
+          `
+              : `
             appearance-none
             w-full
             h-11
@@ -104,7 +151,8 @@ export default function PropertySelector({
 
             [&>option]:bg-white
             [&>option]:text-[#0F0F10]
-          "
+          `
+          }
         >
 
           {includeAll && (
@@ -134,14 +182,11 @@ export default function PropertySelector({
 
         <ChevronDown
           size={17}
-          className="
-            absolute
-            right-3
-            top-1/2
-            -translate-y-1/2
-            text-[#C6A664]
-            pointer-events-none
-          "
+          className={
+            onLight
+              ? "pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#8A7448]"
+              : "pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#C6A664]"
+          }
         />
 
       </div>

@@ -450,6 +450,7 @@ export default function ReportsPage() {
                 }
                 includeAll
                 label="Property / Unit"
+                tone="on-light"
               />
             </div>
 

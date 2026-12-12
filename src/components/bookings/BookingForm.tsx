@@ -119,7 +119,8 @@ export default function BookingForm({
 
       <PropertySelector
         value={propertyId}
-        onChange={setPropertyId}  
+        onChange={setPropertyId}
+        tone="on-light"
       />
 
       <h3 className="text-lg font-semibold border-b pb-2">

@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 
 import { supabase } from "@/lib/supabase";
+import { propertyColorMap } from "@/lib/propertyColors";
 
 export default function BookingsPage() {
   const [propertyId, setPropertyId] = useState("");
@@ -74,6 +75,10 @@ export default function BookingsPage() {
     useState(false);
 
   const [loading, setLoading] = useState(false);
+
+  const [propertyColors, setPropertyColors] = useState(
+    () => new Map<string, string>(),
+  );
 
   /*
    * Load bookings
@@ -236,6 +241,38 @@ export default function BookingsPage() {
       firstDay,
       lastDay
     );
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadPropertyColors() {
+      const { data, error } = await supabase
+        .from("properties")
+        .select("id, created_at")
+        .order("created_at", {
+          ascending: true,
+        });
+
+      if (!active || error || !data) {
+        return;
+      }
+
+      const colors = propertyColorMap(data);
+      const accents = new Map<string, string>();
+
+      colors.forEach((color, id) => {
+        accents.set(id, color.solid);
+      });
+
+      setPropertyColors(accents);
+    }
+
+    void loadPropertyColors();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   /*
@@ -1533,6 +1570,11 @@ export default function BookingsPage() {
                       booking
                         .property
                         ?.name
+                    }
+                    accent={
+                      propertyColors.get(
+                        booking.property_id,
+                      )
                     }
                     onEdit={(
                       selectedBooking

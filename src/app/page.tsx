@@ -19,6 +19,7 @@ import {
 
 import { supabase } from "@/lib/supabase";
 import PropertySelector from "@/components/PropertySelector";
+import { propertyColorMap } from "@/lib/propertyColors";
 import {
   getBookingRevenueForDate,
   getBookingRevenueForDateRange,
@@ -43,6 +44,13 @@ type Booking = {
     name: string;
     address?: string;
   };
+};
+
+type Property = {
+  id: string;
+  name: string;
+  address?: string | null;
+  created_at?: string | null;
 };
 
 type Expense = {
@@ -81,6 +89,7 @@ function formatLongDate(value: string) {
 export default function DashboardHome() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [properties, setProperties] = useState<Property[]>([]);
   const [selectedPropertyId, setSelectedPropertyId] = useState("all");
   const [loading, setLoading] = useState(true);
 
@@ -94,6 +103,7 @@ export default function DashboardHome() {
     const [
       { data: bookingsData, error: bookingsError },
       { data: expensesData, error: expensesError },
+      { data: propertiesData, error: propertiesError },
     ] = await Promise.all([
       supabase
         .from("bookings")
@@ -126,6 +136,13 @@ export default function DashboardHome() {
         .order("expense_date", {
           ascending: false,
         }),
+
+      supabase
+        .from("properties")
+        .select("id, name, address, created_at")
+        .order("created_at", {
+          ascending: true,
+        }),
     ]);
 
     if (bookingsError) {
@@ -142,12 +159,23 @@ export default function DashboardHome() {
       );
     }
 
+    if (propertiesError) {
+      console.error(
+        "Dashboard properties error:",
+        propertiesError
+      );
+    }
+
     setBookings(
       (bookingsData || []) as Booking[]
     );
 
     setExpenses(
       (expensesData || []) as Expense[]
+    );
+
+    setProperties(
+      (propertiesData || []) as Property[]
     );
 
     setLoading(false);
@@ -426,6 +454,20 @@ export default function DashboardHome() {
       }
     );
 
+  const propertyColors = useMemo(
+    () => propertyColorMap(properties),
+    [properties],
+  );
+
+  const visibleProperties =
+    selectedPropertyId === "all"
+      ? properties
+      : properties.filter(
+          (property) =>
+            property.id ===
+            selectedPropertyId,
+        );
+
   const maxRevenue =
     Math.max(
       ...revenueByWeek.map(
@@ -478,7 +520,7 @@ export default function DashboardHome() {
 
             <div className="flex flex-col sm:flex-row gap-3">
 
-              <div className="min-w-[230px] rounded-xl bg-white/10 border border-white/10 p-1">
+              <div className="w-full sm:w-[320px] rounded-xl bg-white/10 border border-white/10 p-1">
 
                 <PropertySelector
                   value={
@@ -571,6 +613,83 @@ export default function DashboardHome() {
           />
 
         </section>
+
+        {visibleProperties.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-end justify-between gap-3 px-1">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.16em] font-bold text-[#A88A4A]">
+                  Portfolio
+                </p>
+                <h2 className="mt-1 text-xl sm:text-2xl font-semibold text-[#0F0F10]">
+                  Homes
+                </h2>
+              </div>
+              <p className="text-sm text-[#8C877D]">
+                {visibleProperties.length}{" "}
+                {visibleProperties.length === 1 ? "home" : "homes"}
+              </p>
+            </div>
+
+            <div
+              className="grid gap-3"
+              style={{
+                gridTemplateColumns:
+                  "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
+              }}
+            >
+              {visibleProperties.map((property) => {
+                const color = propertyColors.get(property.id);
+                const stay = activeBookings.find(
+                  (booking) =>
+                    booking.property_id === property.id &&
+                    booking.check_in <= today &&
+                    booking.check_out > today,
+                );
+
+                return (
+                  <article
+                    key={property.id}
+                    className="rounded-2xl border border-[#E3E1DC] bg-white p-5 shadow-[0_5px_20px_rgba(35,35,30,0.04)]"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span
+                        className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor: color?.solid ?? "#C6A664",
+                        }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-[#0F0F10]">
+                          {property.name}
+                        </p>
+                        {property.address && (
+                          <p className="mt-0.5 truncate text-xs text-[#8C877D]">
+                            {property.address}
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                          stay
+                            ? "bg-[#F8EBE7] text-[#8A3B2E]"
+                            : "bg-[#E6F3EC] text-[#1B6B45]"
+                        }`}
+                      >
+                        {stay ? "Occupied" : "Available"}
+                      </span>
+                    </div>
+                    <p className="mt-4 text-sm text-[#5C574E]">
+                      {stay
+                        ? `${stay.guests?.full_name || "Guest"} · until ${formatDate(stay.check_out)}`
+                        : "No guest in house today."}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* ANALYTICS */}
 

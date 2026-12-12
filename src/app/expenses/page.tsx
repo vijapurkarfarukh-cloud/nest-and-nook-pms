@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 
 import PropertySelector from "@/components/PropertySelector";
+import { propertyColorMap } from "@/lib/propertyColors";
 
 interface Expense {
   id: string;
@@ -235,6 +236,11 @@ export default function ExpensesPage() {
         property.id ===
         selectedPropertyId
     );
+
+  const propertyColors = useMemo(
+    () => propertyColorMap(properties),
+    [properties],
+  );
 
   /* =========================================================
      FILTERED EXPENSES
@@ -760,7 +766,8 @@ export default function ExpensesPage() {
                   setSelectedPropertyId
                 }
                 includeAll={false}
-                label="Property / Unit"
+                label=""
+                tone="on-light"
               />
 
             </div>
@@ -909,7 +916,7 @@ export default function ExpensesPage() {
             </div>
 
 
-            <div className="w-full md:w-72">
+            <div className="w-full md:w-96">
 
               <PropertySelector
                 value={
@@ -920,6 +927,7 @@ export default function ExpensesPage() {
                 }
                 includeAll
                 label="Filter by Property / Unit"
+                tone="on-light"
               />
 
             </div>
@@ -1005,9 +1013,18 @@ export default function ExpensesPage() {
 
                   <div className="hidden md:grid grid-cols-[1.8fr_1.4fr_1fr_1.2fr_120px] gap-4 px-6 py-5 items-center">
 
-                    <div>
+                    <div className="flex min-w-0 items-center gap-2">
 
-                      <p className="font-semibold text-slate-800">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor:
+                            propertyColors.get(expense.property_id)?.solid ||
+                            "#C6A664",
+                        }}
+                      />
+
+                      <p className="truncate font-semibold text-slate-800">
                         {expense.property
                           ?.name ||
                           "Unknown Property"}
@@ -1098,10 +1115,20 @@ export default function ExpensesPage() {
                           {expense.category}
                         </p>
 
-                        <p className="text-xs text-slate-400 mt-1">
-                          {expense.property
-                            ?.name ||
-                            "Unknown Property"}
+                        <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-400">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor:
+                                propertyColors.get(expense.property_id)?.solid ||
+                                "#C6A664",
+                            }}
+                          />
+                          <span className="truncate">
+                            {expense.property
+                              ?.name ||
+                              "Unknown Property"}
+                          </span>
                         </p>
 
                       </div>
@@ -1238,7 +1265,8 @@ export default function ExpensesPage() {
                     setEditPropertyId
                   }
                   includeAll={false}
-                  label="Property / Unit"
+                  label=""
+                  tone="on-light"
                 />
 
               </div>

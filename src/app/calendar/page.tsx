@@ -1,74 +1,36 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
-import FullCalendar from "@fullcalendar/react";
-import dayGridPlugin from "@fullcalendar/daygrid";
-import interactionPlugin from "@fullcalendar/interaction";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { RefreshCw, X } from "lucide-react";
 
 import { supabase } from "@/lib/supabase";
-
-import PropertySelector from "@/components/PropertySelector";
+import { propertyColorMap } from "@/lib/propertyColors";
+import {
+  buildStays,
+  formatMoney,
+  formatStayDate,
+  kindLabel,
+  statusLabel,
+  type BookingRecord,
+  type CalendarStay,
+  type ExternalCalendarEvent,
+} from "@/lib/calendarStays";
+import StayCalendar from "@/components/calendar/StayCalendar";
 import EditBookingDialog from "@/components/bookings/EditBookingDialog";
 
-interface CalendarBooking {
+interface CalendarProperty {
   id: string;
-  property_id: string;
-  check_in: string;
-  check_out: string;
-  status: string;
-  total_amount: number;
-  guest_count: number;
-
-  guests?: {
-    full_name?: string;
-    phone?: string;
-    email?: string;
-  };
-
-  property?: {
-    id: string;
-    name: string;
-    address?: string;
-  };
+  name: string;
+  address?: string | null;
+  check_in_time?: string | null;
+  check_out_time?: string | null;
+  created_at?: string | null;
 }
 
-export default function CalendarPage() {
-  const [bookings, setBookings] =
-    useState<CalendarBooking[]>([]);
-
-  const [selectedPropertyId, setSelectedPropertyId] =
-    useState("all");
-
-  const [loading, setLoading] =
-    useState(true);
-
-  const [selectedBooking, setSelectedBooking] =
-    useState<CalendarBooking | null>(null);
-
-  /*
-   * Booking currently being edited.
-   */
-  const [editingBooking, setEditingBooking] =
-    useState<CalendarBooking | null>(null);
-
-  /*
-   * Whether EditBookingDialog is open.
-   */
-  const [editDialogOpen, setEditDialogOpen] =
-    useState(false);
-
-  /* =========================================================
-     LOAD BOOKINGS
-  ========================================================= */
-
-  async function loadBookings() {
-    setLoading(true);
-
-    const {
-      data,
-      error,
-    } = await supabase
+async function fetchCalendarData() {
+  const [bookingsResult, eventsResult, propertiesResult] = await Promise.all([
+    supabase
       .from("bookings")
       .select(`
         *,
@@ -85,922 +47,416 @@ export default function CalendarPage() {
       `)
       .order("check_in", {
         ascending: true,
-      });
+      }),
+    supabase
+      .from("external_calendar_events")
+      .select("id, property_id, event_summary, check_in, check_out, status")
+      .order("check_in", {
+        ascending: true,
+      }),
+    supabase
+      .from("properties")
+      .select("id, name, address, check_in_time, check_out_time, created_at")
+      .order("created_at", {
+        ascending: true,
+      }),
+  ]);
 
-    if (error) {
-      console.error(
-        "Calendar bookings error:",
-        error
-      );
+  if (bookingsResult.error) {
+    console.error("Calendar bookings error:", bookingsResult.error);
+  }
 
-      setLoading(false);
-      return;
-    }
+  if (eventsResult.error) {
+    console.error("Calendar availability error:", eventsResult.error);
+  }
 
-    setBookings(
-      (data || []) as CalendarBooking[]
-    );
+  if (propertiesResult.error) {
+    console.error("Calendar properties error:", propertiesResult.error);
+  }
 
+  let notice: string | null = null;
+
+  if (bookingsResult.error || propertiesResult.error) {
+    notice = "Some calendar data could not be loaded. Refresh to try again.";
+  } else if (eventsResult.error) {
+    notice = "Connected availability could not be loaded. PMS bookings are still shown.";
+  }
+
+  return {
+    bookings: (bookingsResult.data || []) as BookingRecord[],
+    externalEvents: (eventsResult.data || []) as ExternalCalendarEvent[],
+    properties: (propertiesResult.data || []) as CalendarProperty[],
+    notice,
+  };
+}
+
+export default function CalendarPage() {
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [externalEvents, setExternalEvents] = useState<ExternalCalendarEvent[]>([]);
+  const [properties, setProperties] = useState<CalendarProperty[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [selectedPropertyId, setSelectedPropertyId] = useState("all");
+  const [selectedStay, setSelectedStay] = useState<CalendarStay | null>(null);
+  const [editingBooking, setEditingBooking] = useState<BookingRecord | null>(null);
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+
+  function applyCalendarData(data: Awaited<ReturnType<typeof fetchCalendarData>>) {
+    setBookings(data.bookings);
+    setExternalEvents(data.externalEvents);
+    setProperties(data.properties);
+    setNotice(data.notice);
     setLoading(false);
   }
 
-  /* =========================================================
-     INITIAL LOAD
-  ========================================================= */
+  async function loadCalendar() {
+    setLoading(true);
+    applyCalendarData(await fetchCalendarData());
+  }
 
   useEffect(() => {
-    void loadBookings();
+    let cancelled = false;
+
+    void fetchCalendarData().then((data) => {
+      if (cancelled) return;
+      applyCalendarData(data);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  /* =========================================================
-     FILTER BOOKINGS
-  ========================================================= */
+  useEffect(() => {
+    if (!selectedStay) return;
 
-  const filteredBookings =
-    selectedPropertyId === "all"
-      ? bookings
-      : bookings.filter(
-          (booking) =>
-            booking.property_id ===
-            selectedPropertyId
-        );
-
-  /* =========================================================
-     FORMAT STATUS
-  ========================================================= */
-
-  function getStatusLabel(
-    status: string
-  ) {
-    switch (status) {
-      case "confirmed":
-        return "Confirmed";
-
-      case "checked_in":
-        return "Checked In";
-
-      case "checked_out":
-        return "Checked Out";
-
-      case "cancelled":
-        return "Cancelled";
-
-      default:
-        return status || "Unknown";
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setSelectedStay(null);
+      }
     }
-  }
 
-  /* =========================================================
-     EVENT STYLE
-  ========================================================= */
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedStay]);
 
-  function getEventClass(
-    status: string
-  ) {
-    switch (status) {
-      case "confirmed":
-        return "calendar-confirmed";
+  const colors = useMemo(() => propertyColorMap(properties), [properties]);
+  const stays = useMemo(
+    () => buildStays(bookings, externalEvents),
+    [bookings, externalEvents],
+  );
 
-      case "checked_in":
-        return "calendar-checked-in";
-
-      case "checked_out":
-        return "calendar-checked-out";
-
-      case "cancelled":
-        return "calendar-cancelled";
-
-      default:
-        return "calendar-default";
+  const scopedPropertyIds = useMemo(() => {
+    if (selectedPropertyId === "all") {
+      return new Set(properties.map((property) => property.id));
     }
-  }
 
-  /* =========================================================
-     CALENDAR EVENTS
-  ========================================================= */
+    return new Set([selectedPropertyId]);
+  }, [properties, selectedPropertyId]);
 
-  const calendarEvents =
-    filteredBookings.map(
-      (booking) => ({
-        id: booking.id,
+  const scopedStays = useMemo(
+    () => stays.filter((stay) => scopedPropertyIds.has(stay.propertyId)),
+    [scopedPropertyIds, stays],
+  );
 
-        title:
-          booking.guests?.full_name ||
-          "Guest",
+  const bookingStays = scopedStays.filter((stay) => stay.booking);
+  const activeBookings = bookingStays.filter((stay) => stay.kind !== "cancelled");
+  const cancelledBookings = bookingStays.filter((stay) => stay.kind === "cancelled");
+  const airbnbCount = scopedStays.filter((stay) => stay.kind === "airbnb").length;
+  const offlineCount = scopedStays.filter((stay) => stay.kind === "offline").length;
+  const blockedCount = scopedStays.filter((stay) => stay.kind === "blocked").length;
+  const turnoverCount = scopedStays.filter(
+    (stay) => stay.turnoverIn || stay.turnoverOut,
+  ).length;
 
-        start: booking.check_in,
-
-        /*
-         * FullCalendar uses an exclusive end date.
-         *
-         * Example:
-         *
-         * Check-in 10 Sep
-         * Check-out 13 Sep
-         *
-         * Occupied:
-         * 10, 11, 12
-         *
-         * Available:
-         * 13
-         */
-        end: booking.check_out,
-
-        classNames: [
-          getEventClass(
-            booking.status
-          ),
-        ],
-
-        extendedProps: {
-          booking,
-        },
-      })
-    );
-
-  /* =========================================================
-     EVENT CLICK
-  ========================================================= */
-
-  function handleEventClick(
-    info: any
-  ) {
-    const booking =
-      info.event.extendedProps
-        ?.booking;
-
-    if (booking) {
-      setSelectedBooking(
-        booking
-      );
-    }
-  }
-
-  /* =========================================================
-     OPEN EDIT BOOKING
-  ========================================================= */
+  const selectedProperty = selectedStay
+    ? properties.find((property) => property.id === selectedStay.propertyId)
+    : undefined;
+  const selectedColor = selectedStay
+    ? colors.get(selectedStay.propertyId)
+    : undefined;
 
   function openEditBooking() {
-    if (!selectedBooking) {
-      return;
-    }
+    if (!selectedStay?.booking) return;
 
-    /*
-     * Pass the selected booking to
-     * EditBookingDialog.
-     */
-    setEditingBooking(
-      selectedBooking
-    );
-
-    /*
-     * Close details popup.
-     */
-    setSelectedBooking(null);
-
-    /*
-     * Open edit dialog.
-     */
+    setEditingBooking(selectedStay.booking);
+    setSelectedStay(null);
     setEditDialogOpen(true);
   }
 
-  /* =========================================================
-     AFTER BOOKING UPDATED
-  ========================================================= */
-
-  async function handleBookingUpdated() {
-    /*
-     * Reload bookings so the calendar immediately
-     * reflects:
-     *
-     * - changed dates
-     * - changed property
-     * - changed amount
-     * - changed guest count
-     * - changed status
-     */
-    await loadBookings();
-
-    /*
-     * Clear editing state.
-     */
-    setEditingBooking(null);
-  }
-
-  /* =========================================================
-     FORMAT DATE
-  ========================================================= */
-
-  function formatDate(
-    date: string
-  ) {
-    if (!date) {
-      return "-";
-    }
-
-    return new Date(
-      date
-    ).toLocaleDateString(
-      "en-GB",
-      {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }
-    );
-  }
-
-  /* =========================================================
-     FORMAT CURRENCY
-  ========================================================= */
-
-  function formatCurrency(
-    amount: number
-  ) {
-    return `₹${Number(
-      amount || 0
-    ).toLocaleString(
-      "en-IN"
-    )}`;
-  }
-
-  /* =========================================================
-     CURRENT VIEW COUNTS
-  ========================================================= */
-
-  const activeBookings =
-    filteredBookings.filter(
-      (booking) =>
-        booking.status !==
-        "cancelled"
-    ).length;
-
-  const cancelledBookings =
-    filteredBookings.filter(
-      (booking) =>
-        booking.status ===
-        "cancelled"
-    ).length;
-
   return (
-    <div className="min-h-screen bg-[#F8F7F3] p-6 md:p-8">
-
-      <div className="max-w-7xl mx-auto">
-
-        {/* =====================================================
-            HEADER
-        ===================================================== */}
-
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
-
+    <div className="min-h-screen bg-[#F6F4EF] px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
+      <div className="mx-auto max-w-[1500px]">
+        <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
           <div>
-
-            <h1 className="text-3xl font-bold text-slate-900">
-              Booking Calendar
-            </h1>
-
-            <p className="text-slate-500 mt-1">
-              Manage reservations across your properties
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#A88A4A]">
+              Nest & Nook
             </p>
-
+            <h1 className="mt-1 text-3xl font-semibold tracking-[-0.04em] text-[#171614] sm:text-4xl">
+              Calendar
+            </h1>
+            <p className="mt-2 max-w-xl text-sm text-[#6F675C] sm:text-base">
+              Every home on one board — Airbnb stays, offline bookings, blocked dates, and same-day turnovers.
+            </p>
           </div>
 
           <button
-            onClick={() =>
-              void loadBookings()
-            }
+            type="button"
+            onClick={() => void loadCalendar()}
             disabled={loading}
-            className="px-4 py-2.5 bg-white border border-[#E5DED2] rounded-xl text-sm font-medium text-[#173F35] hover:bg-[#F5F1E9] transition disabled:opacity-50 shadow-sm"
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E5DED2] bg-white px-4 py-2.5 text-sm font-semibold text-[#173F35] shadow-sm hover:bg-[#F7F4EE] disabled:opacity-50"
           >
-            {loading
-              ? "Refreshing..."
-              : "↻ Refresh"}
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+            {loading ? "Refreshing" : "Refresh"}
           </button>
-
         </div>
 
-
-        {/* =====================================================
-            STATS
-        ===================================================== */}
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-
-          <div className="bg-white border border-[#E7E0D5] border-l-4 border-l-[#C28A2E] rounded-2xl p-5 shadow-[0_4px_20px_rgba(60,45,25,0.06)]">
-
-            <p className="text-sm text-slate-500">
-              Total Bookings
-            </p>
-
-            <p className="text-3xl font-bold text-slate-900 mt-2">
-              {filteredBookings.length}
-            </p>
-
+        {notice && (
+          <div className="mb-4 rounded-2xl border border-[#E7D7B0] bg-[#FBF6EA] px-4 py-3 text-sm text-[#6B5424]">
+            {notice}
           </div>
+        )}
 
-
-          <div className="bg-white border border-[#E7E0D5] border-l-4 border-l-[#4F8A65] rounded-2xl p-5 shadow-[0_4px_20px_rgba(60,45,25,0.06)]">
-
-            <p className="text-sm text-slate-500">
-              Active Bookings
-            </p>
-
-            <p className="text-3xl font-bold text-slate-900 mt-2">
-              {activeBookings}
-            </p>
-
-          </div>
-
-
-          <div className="bg-white border border-[#E7E0D5] border-l-4 border-l-[#C75B55] rounded-2xl p-5 shadow-[0_4px_20px_rgba(60,45,25,0.06)]">
-
-            <p className="text-sm text-slate-500">
-              Cancelled
-            </p>
-
-            <p className="text-3xl font-bold text-slate-900 mt-2">
-              {cancelledBookings}
-            </p>
-
-          </div>
-
-        </div>
-
-
-        {/* =====================================================
-            FILTER
-        ===================================================== */}
-
-        <div className="bg-white border border-[#E7E0D5] rounded-2xl shadow-[0_6px_25px_rgba(60,45,25,0.06)] p-5 mb-6">
-
-          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
-
-            <div>
-
-              <h2 className="font-semibold text-slate-900">
-                Calendar View
-              </h2>
-
-              <p className="text-sm text-slate-500 mt-1">
-                Filter the calendar by property or view all units
-              </p>
-
-            </div>
-
-
-            <div className="w-full md:w-80">
-
-              <PropertySelector
-                value={
-                  selectedPropertyId
-                }
-                onChange={
-                  setSelectedPropertyId
-                }
-                includeAll
-                label="Property / Unit"
-              />
-
-            </div>
-
-          </div>
-
-        </div>
-
-
-        {/* =====================================================
-            CALENDAR
-        ===================================================== */}
-
-        <div className="bg-white border border-[#E7E0D5] rounded-2xl shadow-[0_6px_25px_rgba(60,45,25,0.06)] p-4 md:p-6">
-
-          <FullCalendar
-            plugins={[
-              dayGridPlugin,
-              interactionPlugin,
-            ]}
-            initialView="dayGridMonth"
-            events={
-              calendarEvents
-            }
-            eventClick={
-              handleEventClick
-            }
-            height="auto"
-            dayMaxEvents={3}
-            eventDisplay="block"
-            displayEventTime={false}
-            fixedWeekCount={false}
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Bookings" value={bookingStays.length} hint="In this view" />
+          <Stat label="Active" value={activeBookings.length} hint="Not cancelled" />
+          <Stat
+            label="Airbnb / offline"
+            value={`${airbnbCount} / ${offlineCount}`}
+            hint={blockedCount === 1 ? "1 blocked range" : `${blockedCount} blocked ranges`}
           />
-
+          <Stat
+            label="Turnovers"
+            value={turnoverCount}
+            hint="Same-day handovers"
+          />
         </div>
 
+        <p className="mb-4 text-xs text-[#8C857A]">
+          {cancelledBookings.length} cancelled
+          {cancelledBookings.length === 1 ? " booking" : " bookings"} in this view.
+          {" "}
+          {properties.length} {properties.length === 1 ? "home" : "homes"} on the account.
+        </p>
 
-        {/* =====================================================
-            LEGEND
-        ===================================================== */}
-
-        <div className="bg-white border border-[#E7E0D5] rounded-2xl shadow-[0_6px_25px_rgba(60,45,25,0.06)] p-5 mt-6">
-
-          <h3 className="font-semibold text-slate-900 mb-4">
-            Booking Status
-          </h3>
-
-          <div className="flex flex-wrap gap-5 text-sm">
-
-            <div className="flex items-center gap-2">
-
-              <span className="w-3 h-3 rounded-full bg-[#C28A2E]" />
-
-              <span className="text-slate-600">
-                Confirmed
-              </span>
-
-            </div>
-
-
-            <div className="flex items-center gap-2">
-
-              <span className="w-3 h-3 rounded-full bg-[#4F8A65]" />
-
-              <span className="text-slate-600">
-                Checked In
-              </span>
-
-            </div>
-
-
-            <div className="flex items-center gap-2">
-
-              <span className="w-3 h-3 rounded-full bg-[#667386]" />
-
-              <span className="text-slate-600">
-                Checked Out
-              </span>
-
-            </div>
-
-
-            <div className="flex items-center gap-2">
-
-              <span className="w-3 h-3 rounded-full bg-[#C75B55]" />
-
-              <span className="text-slate-600">
-                Cancelled
-              </span>
-
-            </div>
-
-          </div>
-
-        </div>
-
+        <StayCalendar
+          properties={properties}
+          stays={stays}
+          colors={colors}
+          loading={loading}
+          selectedPropertyId={selectedPropertyId}
+          onPropertyChange={setSelectedPropertyId}
+          onOpenStay={setSelectedStay}
+        />
       </div>
 
-
-      {/* =======================================================
-          BOOKING DETAILS MODAL
-      ======================================================= */}
-
-      {selectedBooking && (
-
+      {selectedStay && (
         <div
-          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() =>
-            setSelectedBooking(null)
-          }
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#1A1714]/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={() => setSelectedStay(null)}
         >
-
           <div
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
-            onClick={(e) =>
-              e.stopPropagation()
-            }
+            className="max-h-[90vh] w-full overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:max-w-lg sm:rounded-3xl"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stay-detail-title"
           >
+            <div
+              className="h-1.5"
+              style={{ backgroundColor: selectedColor?.solid ?? "#C6A664" }}
+            />
 
-            {/* HEADER */}
-
-            <div className="px-6 py-5 border-b flex items-center justify-between">
-
-              <div>
-
-                <h2 className="text-xl font-bold text-slate-900">
-                  Booking Details
+            <div className="flex items-start justify-between gap-4 px-5 py-5 sm:px-6">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A88A4A]">
+                  {kindLabel(selectedStay.kind)}
+                </p>
+                <h2
+                  id="stay-detail-title"
+                  className="mt-1 truncate text-2xl font-semibold tracking-[-0.03em] text-[#171614]"
+                >
+                  {selectedStay.guestName}
                 </h2>
-
-                <p className="text-sm text-slate-500 mt-1">
-                  Reservation information
+                <p className="mt-1 text-sm text-[#6F675C]">
+                  {selectedProperty?.name || "Property"}
                 </p>
-
               </div>
 
               <button
-                onClick={() =>
-                  setSelectedBooking(null)
-                }
-                className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-500"
+                type="button"
+                onClick={() => setSelectedStay(null)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#6F675C] hover:bg-[#F4F1EA]"
+                aria-label="Close details"
               >
-                ✕
+                <X size={16} />
               </button>
-
             </div>
 
-
-            {/* BODY */}
-
-            <div className="p-6 space-y-5">
-
-              {/* GUEST */}
-
-              <div className="bg-slate-50 rounded-xl p-4">
-
-                <p className="text-xs text-slate-400">
-                  Guest
-                </p>
-
-                <p className="font-semibold text-slate-900 mt-1">
-                  {selectedBooking
-                    .guests
-                    ?.full_name ||
-                    "Guest"}
-                </p>
-
-                {selectedBooking
-                  .guests
-                  ?.phone && (
-
-                  <p className="text-sm text-slate-500 mt-1">
-                    {
-                      selectedBooking
-                        .guests
-                        .phone
-                    }
-                  </p>
-
-                )}
-
-                {selectedBooking
-                  .guests
-                  ?.email && (
-
-                  <p className="text-sm text-slate-500">
-                    {
-                      selectedBooking
-                        .guests
-                        .email
-                    }
-                  </p>
-
-                )}
-
-              </div>
-
-
-              {/* PROPERTY */}
-
-              <div>
-
-                <p className="text-xs text-slate-400">
-                  Property / Unit
-                </p>
-
-                <p className="font-semibold text-slate-800 mt-1">
-                  {selectedBooking
-                    .property
-                    ?.name ||
-                    "Unknown Property"}
-                </p>
-
-                {selectedBooking
-                  .property
-                  ?.address && (
-
-                  <p className="text-sm text-slate-500 mt-1">
-                    {
-                      selectedBooking
-                        .property
-                        .address
-                    }
-                  </p>
-
-                )}
-
-              </div>
-
-
-              {/* DATES */}
-
-              <div className="grid grid-cols-2 gap-4">
-
-                <div className="border border-slate-200 rounded-xl p-4">
-
-                  <p className="text-xs text-slate-400">
-                    Check In
-                  </p>
-
-                  <p className="font-semibold text-slate-800 mt-1">
-                    {formatDate(
-                      selectedBooking.check_in
-                    )}
-                  </p>
-
-                </div>
-
-
-                <div className="border border-slate-200 rounded-xl p-4">
-
-                  <p className="text-xs text-slate-400">
-                    Check Out
-                  </p>
-
-                  <p className="font-semibold text-slate-800 mt-1">
-                    {formatDate(
-                      selectedBooking.check_out
-                    )}
-                  </p>
-
-                </div>
-
-              </div>
-
-
-              {/* BOOKING INFO */}
-
-              <div className="grid grid-cols-2 gap-4">
-
-                <div className="border border-slate-200 rounded-xl p-4">
-
-                  <p className="text-xs text-slate-400">
-                    Guests
-                  </p>
-
-                  <p className="font-semibold text-slate-800 mt-1">
-                    {
-                      selectedBooking
-                        .guest_count
-                    }
-                  </p>
-
-                </div>
-
-
-                <div className="border border-slate-200 rounded-xl p-4">
-
-                  <p className="text-xs text-slate-400">
-                    Amount
-                  </p>
-
-                  <p className="font-semibold text-slate-800 mt-1">
-                    {formatCurrency(
-                      selectedBooking
-                        .total_amount
-                    )}
-                  </p>
-
-                </div>
-
-              </div>
-
-
-              {/* STATUS */}
-
-              <div className="flex items-center justify-between border-t pt-5">
-
-                <span className="text-sm text-slate-500">
-                  Status
-                </span>
-
-                <span className="px-3 py-1.5 rounded-lg bg-slate-100 text-sm font-medium text-slate-700">
-                  {getStatusLabel(
-                    selectedBooking.status
+            <div className="space-y-4 px-5 pb-5 sm:px-6">
+              {(selectedStay.phone || selectedStay.email) && (
+                <div className="rounded-2xl bg-[#F7F4EE] px-4 py-3 text-sm text-[#3C3832]">
+                  {selectedStay.phone && <p>{selectedStay.phone}</p>}
+                  {selectedStay.email && (
+                    <p className={selectedStay.phone ? "mt-1" : ""}>
+                      {selectedStay.email}
+                    </p>
                   )}
-                </span>
+                </div>
+              )}
 
+              {selectedProperty?.address && (
+                <p className="text-sm text-[#6F675C]">{selectedProperty.address}</p>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <DetailCell
+                  label="Check in"
+                  value={formatStayDate(selectedStay.checkIn)}
+                  hint={selectedProperty?.check_in_time || undefined}
+                />
+                <DetailCell
+                  label="Check out"
+                  value={formatStayDate(selectedStay.checkOut)}
+                  hint={selectedProperty?.check_out_time || undefined}
+                />
+                <DetailCell
+                  label="Nights"
+                  value={String(selectedStay.nights)}
+                />
+                <DetailCell
+                  label="Amount"
+                  value={formatMoney(selectedStay.amount)}
+                />
+                <DetailCell
+                  label="Guests"
+                  value={
+                    selectedStay.guestCount == null
+                      ? "—"
+                      : String(selectedStay.guestCount)
+                  }
+                />
+                <DetailCell
+                  label="Status"
+                  value={statusLabel(selectedStay.status)}
+                />
               </div>
 
+              {(selectedStay.turnoverIn || selectedStay.turnoverOut) && (
+                <div className="rounded-2xl border border-[#E7D7B0] bg-[#FBF6EA] px-4 py-3 text-sm text-[#6B5424]">
+                  Same-day turnover
+                  {selectedStay.turnoverIn && selectedStay.turnoverOut
+                    ? ". A guest leaves as this stay starts, and the next guest arrives as it ends."
+                    : selectedStay.turnoverIn
+                      ? ". A guest checks out the morning this stay begins."
+                      : ". The next guest checks in the day this stay ends."}
+                </div>
+              )}
+
+              {selectedStay.kind === "blocked" && (
+                <p className="text-sm text-[#6F675C]">
+                  These dates are blocked and are not open for a new stay.
+                </p>
+              )}
+
+              {selectedStay.kind === "airbnb" && !selectedStay.booking && (
+                <p className="text-sm text-[#6F675C]">
+                  This Airbnb reservation is on the connected calendar and is not in the bookings list yet.
+                </p>
+              )}
             </div>
 
+            <div className="flex flex-col-reverse gap-2 border-t border-[#EFEAE2] bg-[#FCFAF7] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              {selectedStay.booking ? (
+                <Link
+                  href={`/bookings/${selectedStay.booking.id}`}
+                  className="text-sm font-semibold text-[#6F675C] hover:text-[#171614]"
+                >
+                  Open booking
+                </Link>
+              ) : (
+                <span />
+              )}
 
-            {/* FOOTER */}
-
-            <div className="px-6 py-4 border-t bg-slate-50 flex justify-between gap-3">
-
-              <button
-                onClick={openEditBooking}
-                className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
-              >
-                Edit Booking
-              </button>
-
-              <button
-                onClick={() =>
-                  setSelectedBooking(null)
-                }
-                className="px-5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50"
-              >
-                Close
-              </button>
-
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedStay(null)}
+                  className="rounded-xl border border-[#E7E1D6] bg-white px-4 py-2.5 text-sm font-semibold text-[#3C3832] hover:bg-[#F7F4EE]"
+                >
+                  Close
+                </button>
+                {selectedStay.booking && (
+                  <button
+                    type="button"
+                    onClick={openEditBooking}
+                    className="rounded-xl bg-[#171614] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#2A2825]"
+                  >
+                    Edit booking
+                  </button>
+                )}
+              </div>
             </div>
-
           </div>
-
         </div>
-
       )}
-
-
-      {/* =======================================================
-          EDIT BOOKING DIALOG
-      ======================================================= */}
 
       {editingBooking && (
-
         <EditBookingDialog
-          booking={
-            editingBooking
-          }
-          open={
-            editDialogOpen
-          }
-          onOpenChange={(
-            open
-          ) => {
-            setEditDialogOpen(
-              open
-            );
+          booking={editingBooking}
+          open={editDialogOpen}
+          onOpenChange={(open) => {
+            setEditDialogOpen(open);
 
             if (!open) {
-              setEditingBooking(
-                null
-              );
+              setEditingBooking(null);
             }
           }}
-          onUpdated={
-            handleBookingUpdated
-          }
+          onUpdated={() => {
+            void loadCalendar();
+          }}
         />
-
       )}
+    </div>
+  );
+}
 
+function Stat({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: number | string;
+  hint: string;
+}) {
+  return (
+    <div className="rounded-2xl border border-[#E7E1D6] bg-white px-4 py-4 shadow-[0_4px_16px_rgba(40,32,18,0.04)]">
+      <p className="text-xs font-medium text-[#8C857A]">{label}</p>
+      <p className="mt-1 text-2xl font-semibold tracking-[-0.03em] text-[#171614] sm:text-3xl">
+        {value}
+      </p>
+      <p className="mt-1 text-[11px] text-[#A39B90]">{hint}</p>
+    </div>
+  );
+}
 
-      {/* =======================================================
-          CALENDAR STYLES
-      ======================================================= */}
-
-      <style jsx global>{`
-
-        .fc {
-          font-family: inherit;
-        }
-
-        .fc-toolbar {
-          margin-bottom: 1.5rem !important;
-        }
-
-        .fc-toolbar-title {
-          font-size: 1.35rem !important;
-          font-weight: 700;
-          color: #173F35;
-          letter-spacing: -0.02em;
-        }
-
-        .fc-button {
-          background: #173F35 !important;
-          border-color: #173F35 !important;
-          box-shadow: none !important;
-          border-radius: 8px !important;
-          font-weight: 600 !important;
-          padding: 0.55rem 0.8rem !important;
-        }
-
-        .fc-button:hover {
-          background: #245548 !important;
-          border-color: #245548 !important;
-        }
-
-        .fc-button-active {
-          background: #2D6253 !important;
-          border-color: #2D6253 !important;
-        }
-
-        .fc-today-button {
-          background: #F3EBDD !important;
-          border-color: #E4D8C4 !important;
-          color: #6B4F25 !important;
-        }
-
-        .fc-today-button:hover {
-          background: #EDE2D1 !important;
-          border-color: #DCCCB3 !important;
-        }
-
-        .fc-theme-standard td,
-        .fc-theme-standard th {
-          border-color: #E7E1D7 !important;
-        }
-
-        .fc-scrollgrid {
-          border-color: #E7E1D7 !important;
-          border-radius: 10px !important;
-          overflow: hidden;
-        }
-
-        .fc-col-header-cell {
-          background: #FBFAF7 !important;
-        }
-
-        .fc-col-header-cell-cushion {
-          color: #7A746A !important;
-          font-weight: 600 !important;
-          font-size: 0.75rem !important;
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
-          padding: 10px 4px !important;
-        }
-
-        .fc-daygrid-day-number {
-          color: #4A463F !important;
-          font-weight: 500;
-          padding: 8px !important;
-        }
-
-        .fc-day-today {
-          background: #FCFAF5 !important;
-        }
-
-        .fc-day-today .fc-daygrid-day-number {
-          color: #9A6B22 !important;
-          font-weight: 700;
-        }
-
-        .fc-event {
-          border: none !important;
-          border-radius: 7px !important;
-          padding: 4px 6px !important;
-          cursor: pointer;
-          font-size: 0.75rem !important;
-          font-weight: 600 !important;
-          box-shadow: 0 2px 5px rgba(40, 35, 25, 0.10);
-          transition: transform 0.15s ease, box-shadow 0.15s ease;
-        }
-
-        .fc-event:hover {
-          transform: translateY(-1px);
-          box-shadow: 0 4px 10px rgba(40, 35, 25, 0.16);
-        }
-
-        .calendar-confirmed {
-          background: #C28A2E !important;
-          border-color: #C28A2E !important;
-          color: white !important;
-        }
-
-        .calendar-checked-in {
-          background: #4F8A65 !important;
-          border-color: #4F8A65 !important;
-          color: white !important;
-        }
-
-        .calendar-checked-out {
-          background: #667386 !important;
-          border-color: #667386 !important;
-          color: white !important;
-        }
-
-        .calendar-cancelled {
-          background: #C75B55 !important;
-          border-color: #C75B55 !important;
-          color: white !important;
-          text-decoration: line-through;
-          opacity: 0.72;
-        }
-
-        .calendar-default {
-          background: #7B756B !important;
-          border-color: #7B756B !important;
-          color: white !important;
-        }
-
-        .fc-day-sat,
-        .fc-day-sun {
-          background: #FCFBF8;
-        }
-
-        .fc-day-other .fc-daygrid-day-number {
-          color: #B8B2A8 !important;
-        }
-
-        .fc-event-title {
-          font-weight: 600 !important;
-        }
-
-        .fc-daygrid-day:hover {
-          background: #FDFBF7 !important;
-        }
-
-      `}</style>
-
+function DetailCell({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+}) {
+  return (
+    <div className="rounded-2xl border border-[#EFEAE2] px-3 py-3">
+      <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#A39B90]">
+        {label}
+      </p>
+      <p className="mt-1 text-sm font-semibold text-[#171614]">{value}</p>
+      {hint && <p className="mt-0.5 text-xs text-[#8C857A]">{hint}</p>}
     </div>
   );
 }
